@@ -4,7 +4,12 @@
 //      other systems get no forced backend. LEMO_ANGLE=metal|gl|vulkan|swiftshader… overrides it; LEMO_ANGLE=default means don't pass --use-angle.
 export const EXE = process.env.PLAYWRIGHT_CHROME || undefined;   // undefined = let playwright find it
 const angle = process.env.LEMO_ANGLE || (process.platform === 'darwin' ? 'metal' : 'default');
-export const ARGS = [...(angle === 'default' ? [] : [`--use-angle=${angle}`]), '--enable-gpu', '--ignore-gpu-blocklist', '--font-render-hinting=none', '--force-color-profile=srgb'];
+export const ARGS = [...(angle === 'default' ? [] : [`--use-angle=${angle}`]), '--enable-gpu', '--ignore-gpu-blocklist', '--font-render-hinting=none', '--force-color-profile=srgb',
+  // 进程级断网：除回环外的 http(s)/ws 全部指向一个不存在的本地端口。
+  // 页面侧的请求拦截在 page.mjs（route），这里是兜底：WebSocket、service worker 之类不过 route 的也出不去。
+  // 不加 --host-resolver-rules：它连 IP 字面量（页面自身就是 http://127.0.0.1:<port>）也会拦，页面直接加载不出来。
+  '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=127.0.0.1;localhost',
+  '--disable-background-networking', '--disable-component-update'];
 
 // A lost WebGL context leaves the page alive but no longer drawing: the frames come out blank and the render would still
 // exit 0. Two causes: a virtualised GPU (most cloud VMs and CI runners: Chrome creates the context and drops it right away),

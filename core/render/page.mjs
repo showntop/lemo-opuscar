@@ -23,6 +23,11 @@ export function takeSize(args) {
   return { w, h };
 }
 const warned = new Set();   // each optional file warns only once per process (video.mjs opens several pages)
+// 1×1 透明 PNG：被拦下的图片请求返回它，onload 照常触发，镜头代码不会因为拿不到图而崩。
+const TRANSPARENT_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+);
 const FATAL = new Set(['script', 'document']);   // things the page must have; module imports also have type script
 // A fatal error closes the browsers before exiting: on Linux (WSL among them) a killed browser's helper processes can outlive it
 // and keep the caller's stdout/stderr open, so whoever reads the tool's output would wait forever. Every browser this process
@@ -54,6 +59,24 @@ export async function openDemo(dir, { w = 1920, h = 1080, q = '', warnings = fal
   browsers.add(browser);
   const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
   await page.addInitScript(WATCH_GL_LOST);
+  // 页面不许出网：同源（本地静态服务器）与 data:/blob: 放行，其余请求直接返回空结果。
+  // 用 fulfill 而不是 abort：镜头里 await fetch() 拿到空响应可以继续跑，不会抛未捕获异常
+  // 触发 pageerror → quit() → 整片失败进修复轮。请求本身没有发出去。
+  const origin = `http://127.0.0.1:${port}`;
+  await page.route('**/*', route => {
+    const req = route.request();
+    const url = req.url();
+    if (url.startsWith('data:') || url.startsWith('blob:')) return route.continue();
+    let u;
+    try { u = new URL(url); } catch { return route.abort(); }
+    if (u.origin === origin) return route.continue();
+    console.error(`[page] blocked outbound request ${url} (${req.resourceType()})`);
+    if (req.resourceType() === 'image') {
+      return route.fulfill({ status: 200, contentType: 'image/png', body: TRANSPARENT_PNG });
+    }
+    return route.fulfill({ status: 204, body: '' });
+  });
+  page.on('websocket', ws => { console.error(`[page] blocked websocket ${ws.url()}`); ws.close(); });
   const log = [];   // recent errors, printed together if READY is slow to arrive
   const note = s => { log.push(s); if (log.length > 8) log.shift(); console.error(s); };
   page.on('console', m => {
